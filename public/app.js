@@ -109,14 +109,14 @@ async function runScan(term) {
   if (!state.repos.length) {
     finish(runId);
     renderAll();
-    $('#grid').innerHTML = `<p class="note">No repositories matched “${esc(term)}”. Try a broader term or turn on “Also match README text”.</p>`;
+    $('#grid').innerHTML = `<p class="note">Nothing on GitHub matched “${esc(term)}”. Try fewer or broader words, or turn on “Also match README text” under Search options.</p>`;
     return;
   }
 
   renderAll();
   let done = 0;
   const queue = [...state.repos];
-  setProgress(`Checking deployments… 0 / ${state.repos.length}`, 0);
+  setProgress(`Found ${state.repos.length} repos. Visiting their sites… 0 / ${state.repos.length}`, 0);
 
   const worker = async () => {
     while (queue.length && runId === state.runId) {
@@ -139,7 +139,7 @@ async function runScan(term) {
         state.results.set(repo.fullName, { error: err.message });
       }
       done++;
-      setProgress(`Checking deployments… ${done} / ${state.repos.length}`, done / state.repos.length);
+      setProgress(`Found ${state.repos.length} repos. Visiting their sites… ${done} / ${state.repos.length}`, done / state.repos.length);
       updateCard(repo);
       renderStats();
       if (state.tab === 'landscape') renderLandscape();
@@ -289,11 +289,11 @@ function cardHtml(repo) {
             <span class="site-title">${esc(r.site.title || hostOf(r.site.url))}</span>
             <span class="site-url">${esc(hostOf(r.site.url))}${r.site.hosting ? ` · ${esc(r.site.hosting)}` : ''}</span>
           </span></a>`;
-      if (s === 'restricted') body += `<p class="note">Site responds but requires login or is protected, so features come from the README only.</p>`;
+      if (s === 'restricted') body += `<p class="note">This site is up, but it wants a login before showing anything, so the features below come from the README.</p>`;
     } else if (s === 'no-site') {
-      body += `<p class="note">No homepage, demo link or GitHub Pages site found.</p>`;
+      body += `<p class="note">We couldn't find a website, demo link or GitHub Pages site for this one.</p>`;
     } else {
-      body += `<p class="note">Found ${r.checked.length} candidate URL${r.checked.length === 1 ? '' : 's'}, but none are serving a working site.</p>`;
+      body += `<p class="note">${r.checked.length === 1 ? 'We found a link, but it' : `We tried ${r.checked.length} links, but none of them`} led to a working site.</p>`;
     }
 
     if (r.features.length) {

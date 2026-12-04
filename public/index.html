@@ -35,7 +35,7 @@
   <main class="wrap">
     <section class="hero">
       <h1>GitHub Deployment &amp; Feature Discovery</h1>
-      <p class="lede">Type what you're looking for. We search GitHub, find the projects that are actually live, read what they do, and lay them side by side.</p>
+      <p class="lede">Most GitHub projects never make it online. Search for anything and see which ones did, what they can do, and how they compare.</p>
 
       <form id="searchForm" class="search" autocomplete="off">
         <div class="search-row">
@@ -131,19 +131,19 @@
       <div class="empty-icon" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="9" width="36" height="26" rx="4"/><path d="M6 16h36M16 41h16M24 35v6"/><circle cx="11" cy="12.5" r=".8" fill="currentColor"/><circle cx="14.5" cy="12.5" r=".8" fill="currentColor"/></svg>
       </div>
-      <h2>Ready to scan</h2>
-      <p>Enter a search term above. For each matching repository we check its homepage, demo links in the README and GitHub Pages, keep only the sites that respond, and pick out the features they implement.</p>
+      <h2>What are you looking for?</h2>
+      <p>Type a few words above, like a kind of app or a project name. We'll go through the matching repos, open their demo links, and tell you which sites actually work.</p>
       <ol class="how">
-        <li><b>Search</b> GitHub for your term</li>
-        <li><b>Verify</b> which repos have a working live site</li>
-        <li><b>Analyze</b> features from the live site and README</li>
-        <li><b>Compare</b> across the whole landscape</li>
+        <li>We search GitHub for your term</li>
+        <li>We visit every demo link we can find</li>
+        <li>We note what each working site can do</li>
+        <li>You get them all side by side</li>
       </ol>
     </section>
   </main>
 
   <footer class="wrap footer">
-    <span>Uses the public GitHub API. Feature detection is heuristic: <b class="src site">●</b> seen on the live site, <b class="src readme">○</b> claimed in the README.</span>
+    <span><b class="src site">●</b> we saw it on the live site &nbsp;·&nbsp; <b class="src readme">○</b> the README says so. Features are spotted by keywords, so treat them as a good hint, not a promise.</span>
   </footer>
 
   <dialog id="settings">
@@ -151,7 +151,7 @@
       <h3>Settings</h3>
       <label for="token">GitHub token <span class="muted">(optional)</span></label>
       <input id="token" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false" />
-      <p class="muted small">Without a token GitHub allows about 10 searches a minute. A fine-grained token with no permissions raises that to 30/min and 5,000 API calls/hour. It's kept in this browser only and sent to this app's own API. Better still, set <code>GITHUB_TOKEN</code> in your Vercel project settings.</p>
+      <p class="muted small">GitHub only allows about 10 searches a minute without one. Any token works, even one with no permissions. It stays in this browser and is only sent to this app. If you run your own copy, setting <code>GITHUB_TOKEN</code> on Vercel is easier.</p>
       <div class="dialog-actions">
         <button class="btn ghost" value="clear" id="clearToken" type="button">Clear</button>
         <button class="btn primary" value="save" id="saveToken">Save</button>

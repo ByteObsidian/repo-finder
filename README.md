@@ -1,57 +1,62 @@
 # GitHub Deployment Finder
 
-> Automated live site finder, feature intelligence & landscape comparison.
+Find out which GitHub projects are actually live, what they do, and how they stack up against each other.
 
-Type a search term (for example `mplads` or `expense tracker`) and the app will:
+Searching GitHub for something like "expense tracker" gets you hundreds of repos. Most were never deployed, and some were deployed once and have since died. A handful are real, working sites. Finding those by hand means opening every repo, hunting through the README for a demo link, clicking it, and hoping it loads.
 
-1. **Search** GitHub repositories for that term.
-2. **Find live deployments** for each repo by checking its homepage field, demo links in the README (on Vercel, Netlify, GitHub Pages, Render, Railway, Fly, Firebase, Cloudflare Pages and similar hosts, or links labelled "demo" or "live"), and its GitHub Pages site.
-3. **Verify** each candidate URL. It's marked **Live**, **Restricted** (401/403, for example Vercel deployment protection), **Parked**, **Down** or **Unreachable**.
-4. **Extract features** from the live site (page markup plus its JS bundles, so client-rendered apps work too) and from the README: auth, search, dashboards, charts, maps, payments, export, AI, PWA, dark mode and more. It also lists the tech stack and hosting platform.
-5. **Compare the landscape**: feature coverage, tech stack, hosting breakdown, key insights, and a repo × feature matrix.
+This tool does that for you. Type a search term, and a few seconds later you'll see which repos have a working site, what features those sites have, and a side-by-side comparison of the whole bunch.
 
-Results can be exported as CSV or JSON. Scans are shareable: `https://your-app.vercel.app/?q=expense+tracker` runs the scan on page load.
+## What happens when you search
 
-## Deploy to Vercel
+For each repo GitHub returns, the app looks in three places for a live site:
 
-There's no build step and there are no dependencies.
+- the **website** field on the repo page
+- **links in the README** that point at Vercel, Netlify, Render, Railway, Fly, Firebase, Cloudflare Pages and similar hosts, or that sit next to words like "demo" or "live"
+- the repo's **GitHub Pages** site, if it has one
 
-1. Push this folder to a GitHub repository.
-2. In Vercel, click **Add New → Project** and import the repository. Leave the framework preset as **Other**. `vercel.json` already sets the output directory to `public/`.
-3. Under **Settings → Environment Variables**, add `GITHUB_TOKEN`. It's optional but strongly recommended. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) with **no permissions** is enough; it raises GitHub search limits from 10 to 30 a minute and API limits from 60 to 5,000 an hour.
-4. Click **Deploy**.
+Then it visits each link to see if anything's really there. Sites that load are marked live. Ones behind a login or Vercel's password protection show up as restricted. Dead links, parked domains and "deployment not found" pages are flagged too.
 
-Or deploy from the CLI:
+For the sites that work, it reads the page (and its JavaScript, since plenty of these are React or Vue apps with almost nothing in the HTML) and picks out features like logins, search, charts, maps, payments, file export, dark mode and AI. It reads the README's "Features" section as well, and keeps the two apart: ● means it was spotted on the live site, ○ means the README says so but the site didn't confirm it.
+
+The **Landscape** tab puts everything together: which features are common, which are rare, what tech people built with, where they host, and a table comparing every repo against every feature.
+
+You can download results as CSV or JSON, and share a scan by sending the link: `/?q=expense+tracker` runs that search as soon as the page opens.
+
+## Putting it on Vercel
+
+There's nothing to install and no build step.
+
+1. Push this folder to a GitHub repo.
+2. In Vercel, choose **Add New → Project**, pick the repo, and leave the framework set to **Other**.
+3. Add a `GITHUB_TOKEN` environment variable. You can skip it, but GitHub only allows about 10 searches a minute without one. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) with no permissions at all is fine.
+4. Hit **Deploy**.
+
+If you prefer the command line: `npm i -g vercel`, then `vercel --prod`.
+
+## Running it on your machine
+
+You'll need Node 20 or newer.
 
 ```bash
-npm i -g vercel
-vercel          # preview
-vercel --prod   # production
+cp .env.example .env    # put your GITHUB_TOKEN in here if you have one
+npm run dev             # then open http://localhost:3000
+npm test                # quick checks for the detection logic
 ```
 
-## Run locally
-
-```bash
-cp .env.example .env    # optionally add GITHUB_TOKEN
-npm run dev             # http://localhost:3000
-npm test                # offline checks for the detection logic
-```
-
-Requires Node 20 or later.
-
-## How it works
+## Where things live
 
 ```
-public/            static frontend (index.html, app.js, styles.css)
-api/search.js      GET /api/search?q=term&sort=&limit=&language=&readme=1&archived=0&forks=0
-api/analyze.js     GET /api/analyze?repo=owner/name&branch=&homepage=&pages=1
-lib/github.js      GitHub search + README fetch (raw.githubusercontent first, no API quota)
-lib/extract.js     candidate URL extraction, HTML parsing, README "Features" section
-lib/features.js    feature / tech / hosting detection and live-state classification
-lib/net.js         safe fetch: blocks private IPs, checks every redirect hop, time and size limits
-scripts/dev.mjs    local server that mimics Vercel routing
+public/            the page itself: index.html, app.js, styles.css
+api/search.js      searches GitHub
+api/analyze.js     finds, checks and reads one repo's live site
+lib/extract.js     pulls demo links out of READMEs, parses HTML
+lib/features.js    the feature, tech stack and hosting detection rules
+lib/net.js         fetches pages safely (won't touch private or internal addresses)
+scripts/dev.mjs    a small local server that behaves like Vercel
 ```
 
-The browser runs one search, then analyzes repositories four at a time, so results stream in and every serverless call stays short. Successful responses are cached at Vercel's edge for 10 minutes.
+The page runs one search, then checks repos four at a time, which is why results trickle in instead of arriving all at once. It also keeps each serverless call well under Vercel's time limit.
 
-**Feature legend:** ● seen on the live site · ○ claimed in the README only. Detection is keyword-based, so treat it as a strong hint, not proof.
+## A word of caution
+
+Feature detection works by spotting keywords and library names, so it's a good hint rather than a guarantee. A site that mentions "login" in its JavaScript might not show you a login page. If a result looks off, the **URLs checked** section on each card shows exactly what was visited.
