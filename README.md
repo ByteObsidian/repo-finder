@@ -25,17 +25,6 @@ You can scan 10 repos or turn on **No limit** under Search options. GitHub never
 
 You can download results as CSV or JSON.
 
-## Putting it on Vercel
-
-There's nothing to install and no build step.
-
-1. Push this folder to a GitHub repo.
-2. In Vercel, choose **Add New → Project**, pick the repo, and leave the framework set to **Other**.
-3. Add a `GITHUB_TOKEN` environment variable. You can skip it, but GitHub only allows about 10 searches a minute without one, and preview links from deployment history won't be found. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) with no permissions at all is fine.
-4. Hit **Deploy**.
-
-If you prefer the command line: `npm i -g vercel`, then `vercel --prod`.
-
 ## Running it on your machine
 
 You'll need Node 20 or newer.
