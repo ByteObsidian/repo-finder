@@ -1,10 +1,13 @@
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 
-const CONCURRENCY = 4;
+const CONCURRENCY = 5;
+const PAGE_SIZE = 100; // GitHub's max per search page
+const SEARCH_CAP = 1000; // GitHub never returns more than this for one search
+
 const STATE_LABEL = {
   live: 'Live',
-  restricted: 'Restricted',
+  restricted: 'Login required',
   parked: 'Parked domain',
   down: 'Site down',
   unreachable: 'Unreachable',
@@ -14,14 +17,23 @@ const STATE_LABEL = {
   pending: 'Checking…',
 };
 
+const ICON = {
+  ext: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  check: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  open: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+};
+
 const state = {
   runId: 0,
   running: false,
+  searching: false,
   term: '',
   total: 0,
   repos: [],
   results: new Map(),
-  filter: 'all',
+  filter: 'live',
   sort: 'order',
   tab: 'repos',
 };
@@ -38,6 +50,9 @@ const esc = (s) =>
 const safeHref = (u) => (/^https?:\/\//i.test(u || '') ? esc(u) : '#');
 const fmtNum = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n ?? 0));
 const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
+const prettyUrl = (u) => String(u || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function timeAgo(iso) {
   if (!iso) return '';
@@ -65,11 +80,12 @@ function statusOf(repo) {
   if (r.error) return 'error';
   return r.status;
 }
+const deploymentsOf = (repo) => state.results.get(repo.fullName)?.deployments || [];
 
 /* ---------- scan ---------- */
 async function runScan(term) {
   const runId = ++state.runId;
-  Object.assign(state, { running: true, term, total: 0, repos: [], results: new Map() });
+  Object.assign(state, { running: true, searching: true, term, total: 0, repos: [], results: new Map() });
 
   const url = new URL(location.href);
   url.searchParams.set('q', term);
@@ -81,18 +97,23 @@ async function runScan(term) {
   setBusy(true);
   setProgress('Searching GitHub…', null);
 
-  let data;
+  const limitValue = $('#limit').value;
+  const want = limitValue === 'all' ? SEARCH_CAP : Number(limitValue);
+  const perPage = Math.min(PAGE_SIZE, want);
+  const baseParams = {
+    q: term,
+    sort: $('#sort').value,
+    limit: String(perPage),
+    language: $('#language').value.trim(),
+    readme: $('#inReadme').checked ? '1' : '0',
+    archived: $('#hideArchived').checked ? '0' : '1',
+    forks: $('#hideForks').checked ? '0' : '1',
+  };
+
+  // First page: needed before anything can be shown.
+  let first;
   try {
-    const params = new URLSearchParams({
-      q: term,
-      sort: $('#sort').value,
-      limit: $('#limit').value,
-      language: $('#language').value.trim(),
-      readme: $('#inReadme').checked ? '1' : '0',
-      archived: $('#hideArchived').checked ? '0' : '1',
-      forks: $('#hideForks').checked ? '0' : '1',
-    });
-    data = await api(`/api/search?${params}`);
+    first = await api(`/api/search?${new URLSearchParams({ ...baseParams, page: '1' })}`);
   } catch (err) {
     if (runId !== state.runId) return;
     finish(runId);
@@ -102,25 +123,65 @@ async function runScan(term) {
   }
   if (runId !== state.runId) return;
 
-  state.total = data.total;
-  state.repos = data.repos.map((r, i) => ({ ...r, order: i }));
+  state.total = first.total;
+  const target = Math.min(want, first.total, SEARCH_CAP);
+  const seen = new Set();
+  const queue = [];
+  const addRepos = (list) => {
+    for (const r of list) {
+      if (seen.has(r.fullName) || state.repos.length >= target) continue;
+      seen.add(r.fullName);
+      const repo = { ...r, order: state.repos.length };
+      state.repos.push(repo);
+      queue.push(repo);
+    }
+  };
+  addRepos(first.repos);
   $('#results').hidden = false;
 
   if (!state.repos.length) {
     finish(runId);
     renderAll();
-    $('#grid').innerHTML = `<p class="note">Nothing on GitHub matched “${esc(term)}”. Try fewer or broader words, or turn on “Also match README text” under Search options.</p>`;
+    $('#grid').innerHTML = `<div class="dt-empty">Nothing on GitHub matched “${esc(term)}”. Try fewer or broader words, or turn on “Also match README text” under Search options.</div>`;
     return;
   }
 
-  renderAll();
+  // Remaining pages load in the background while the first ones are being analyzed.
+  const loadMore = (async () => {
+    let page = 2;
+    while (runId === state.runId && state.repos.length < target && (page - 1) * perPage < SEARCH_CAP) {
+      try {
+        const data = await api(`/api/search?${new URLSearchParams({ ...baseParams, page: String(page) })}`);
+        if (runId !== state.runId) return;
+        const before = state.repos.length;
+        addRepos(data.repos);
+        if (data.repos.length < perPage || state.repos.length === before) break;
+        page++;
+        scheduleRender();
+      } catch (err) {
+        if (runId !== state.runId) return;
+        showAlert(`Stopped loading more results after ${state.repos.length}: ${err.message} The ones already found are still being checked.`);
+        break;
+      }
+    }
+    state.searching = false;
+  })();
+
   let done = 0;
-  const queue = [...state.repos];
-  setProgress(`Found ${state.repos.length} repos. Visiting their sites… 0 / ${state.repos.length}`, 0);
+  const progress = () => {
+    const more = state.searching ? ` (loading more, ${state.repos.length} of ${target} so far)` : '';
+    setProgress(`Found ${plural(state.repos.length, 'repo')}${more}. Visiting their sites… ${done} / ${state.repos.length}`, done / Math.max(target, 1));
+  };
+  progress();
 
   const worker = async () => {
-    while (queue.length && runId === state.runId) {
+    while (runId === state.runId) {
       const repo = queue.shift();
+      if (!repo) {
+        if (!state.searching) return;
+        await sleep(150);
+        continue;
+      }
       try {
         const params = new URLSearchParams({
           repo: repo.fullName,
@@ -139,13 +200,11 @@ async function runScan(term) {
         state.results.set(repo.fullName, { error: err.message });
       }
       done++;
-      setProgress(`Found ${state.repos.length} repos. Visiting their sites… ${done} / ${state.repos.length}`, done / state.repos.length);
-      updateCard(repo);
-      renderStats();
-      if (state.tab === 'landscape') renderLandscape();
+      progress();
+      scheduleRender();
     }
   };
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  await Promise.all([loadMore, ...Array.from({ length: CONCURRENCY }, worker)]);
   if (runId === state.runId) {
     finish(runId);
     renderAll();
@@ -155,6 +214,7 @@ async function runScan(term) {
 function finish(runId) {
   if (runId !== state.runId) return;
   state.running = false;
+  state.searching = false;
   setBusy(false);
   $('#progress').hidden = true;
 }
@@ -162,6 +222,7 @@ function finish(runId) {
 function stopScan() {
   state.runId++;
   state.running = false;
+  state.searching = false;
   setBusy(false);
   $('#progress').hidden = true;
   renderAll();
@@ -179,7 +240,7 @@ function setProgress(text, fraction) {
   $('#progressText').textContent = text;
   const bar = $('#progressBar').parentElement;
   bar.classList.toggle('indeterminate', fraction === null);
-  $('#progressBar').style.width = fraction === null ? '' : `${Math.round(fraction * 100)}%`;
+  $('#progressBar').style.width = fraction === null ? '' : `${Math.round(Math.min(1, fraction) * 100)}%`;
 }
 
 function showAlert(msg) {
@@ -189,20 +250,32 @@ function showAlert(msg) {
 }
 
 /* ---------- rendering ---------- */
+// Big scans finish hundreds of repos; batch re-renders so the page stays responsive.
+let renderTimer = null;
+function scheduleRender() {
+  if (renderTimer) return;
+  renderTimer = setTimeout(() => {
+    renderTimer = null;
+    renderAll();
+  }, state.repos.length > 100 ? 400 : 120);
+}
+
 function renderAll() {
   renderStats();
-  renderGrid();
+  renderTable();
   if (state.tab === 'landscape') renderLandscape();
 }
 
 function counts() {
-  const c = { scanned: 0, live: 0, restricted: 0, other: 0 };
+  const c = { scanned: 0, live: 0, links: 0, restricted: 0, other: 0 };
   for (const repo of state.repos) {
     const s = statusOf(repo);
     if (s === 'pending') continue;
     c.scanned++;
-    if (s === 'live') c.live++;
-    else if (s === 'restricted') c.restricted++;
+    if (s === 'live') {
+      c.live++;
+      c.links += deploymentsOf(repo).length;
+    } else if (s === 'restricted') c.restricted++;
     else c.other++;
   }
   return c;
@@ -214,18 +287,12 @@ function renderStats() {
   $('#stats').innerHTML = `
     <div class="stat"><div class="n">${fmtNum(state.total)}</div><div class="l">GitHub matches for “${esc(state.term)}”</div></div>
     <div class="stat"><div class="n">${c.scanned}<span class="muted" style="font-size:15px;font-weight:500"> / ${state.repos.length}</span></div><div class="l">Repositories scanned</div></div>
-    <div class="stat live"><div class="n">${c.live}</div><div class="l">Live sites${c.scanned ? ` · ${pct}%` : ''}</div></div>
-    <div class="stat warn"><div class="n">${c.restricted}</div><div class="l">Restricted (login / protected)</div></div>
+    <div class="stat live"><div class="n">${c.live}</div><div class="l">Repos with a live site${c.scanned ? ` · ${pct}%` : ''}</div></div>
+    <div class="stat warn"><div class="n">${c.restricted}</div><div class="l">Behind a login</div></div>
     <div class="stat"><div class="n">${c.other}</div><div class="l">No working site</div></div>`;
 }
 
-function visibleRepos() {
-  let list = state.repos.filter((repo) => {
-    const s = statusOf(repo);
-    if (state.filter === 'live') return s === 'live';
-    if (state.filter === 'other') return s !== 'live' && s !== 'pending';
-    return true;
-  });
+function sortedRepos() {
   const feats = (r) => state.results.get(r.fullName)?.features?.length || 0;
   const sorters = {
     order: (a, b) => a.order - b.order,
@@ -233,97 +300,166 @@ function visibleRepos() {
     features: (a, b) => feats(b) - feats(a) || b.stars - a.stars,
     updated: (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt),
   };
-  return list.sort(sorters[state.sort] || sorters.order);
+  return [...state.repos].sort(sorters[state.sort] || sorters.order);
 }
 
-function renderGrid() {
-  const list = visibleRepos();
-  $('#grid').innerHTML = list.length
-    ? list.map(cardHtml).join('')
-    : `<p class="note">${state.running ? 'Nothing here yet. Still scanning…' : 'No repositories match this filter.'}</p>`;
+function renderTable() {
+  const rows = [];
+  for (const repo of sortedRepos()) {
+    const s = statusOf(repo);
+    const deps = deploymentsOf(repo);
+    if (deps.length) deps.forEach((d) => rows.push(rowHtml(repo, d, s)));
+    else if (state.filter === 'all') rows.push(rowHtml(repo, null, s));
+  }
+  $('#grid').innerHTML = rows.length
+    ? rows.join('')
+    : `<div class="dt-empty">${state.running ? 'No live sites yet. Still checking…' : state.filter === 'live' ? 'None of these repos have a working live site. Switch to “All repos” to see what was checked.' : 'Nothing to show.'}</div>`;
+
+  const c = counts();
+  let summary = `Showing <b>${c.links}</b> live deployment link${c.links === 1 ? '' : 's'} across <b>${c.live}</b> repositor${c.live === 1 ? 'y' : 'ies'}`;
+  if (state.filter === 'all' && c.scanned - c.live) summary += ` · <b>${c.scanned - c.live}</b> without a working site`;
+  if (state.running) summary += ' · still scanning…';
+  $('#footSummary').innerHTML = summary;
 }
 
-function updateCard(repo) {
-  const el = document.querySelector(`[data-repo="${CSS.escape(repo.fullName)}"]`);
-  const matchesFilter = visibleRepos().some((r) => r.fullName === repo.fullName);
-  if (state.filter !== 'all' || state.sort === 'features') return renderGrid();
-  if (el && matchesFilter) el.outerHTML = cardHtml(repo);
-  else renderGrid();
+function rowHtml(repo, dep, s) {
+  const r = state.results.get(repo.fullName);
+  const featureCount = dep ? dep.features.length : r?.features?.length || 0;
+  const sub = repo.description || repo.name;
+
+  let depCell;
+  let actions = '';
+  if (dep) {
+    depCell = `<a class="dep-link" href="${safeHref(dep.url)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(dep.url))}<span class="ext">${ICON.ext}</span></a>
+      ${dep.title || dep.hosting ? `<div class="dep-meta">${esc([dep.hosting, dep.title].filter(Boolean).join(' · '))}</div>` : ''}`;
+    actions = `<button class="act" type="button" data-copy="${esc(dep.url)}" title="Copy link" aria-label="Copy link">${ICON.copy}</button>
+      <a class="act" href="${safeHref(dep.url)}" target="_blank" rel="noopener noreferrer" title="Open site" aria-label="Open site">${ICON.open}</a>`;
+  } else if (s === 'pending') {
+    depCell = `<div class="skeleton" style="width:60%;margin-top:6px"></div>`;
+  } else if (s === 'error') {
+    depCell = `<div class="dep-none error"><b>Couldn't check</b> · ${esc(r.error)}</div>`;
+  } else if (s === 'restricted' && r.site) {
+    depCell = `<div class="dep-none restricted"><b>Login required</b> · <a href="${safeHref(r.site.url)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(r.site.url))}</a></div>`;
+  } else if (s === 'no-site') {
+    depCell = `<div class="dep-none"><b>No site found</b> · no website, demo link or Pages site</div>`;
+  } else {
+    depCell = `<div class="dep-none ${esc(s)}"><b>${esc(STATE_LABEL[s] || s)}</b> · ${plural(r.checked.length, 'link')} tried, none working</div>`;
+  }
+
+  return `<div class="dt-row" role="row">
+      <div class="dt-repo" role="cell">
+        <div class="dt-repo-line">
+          <a class="dt-repo-name" href="${safeHref(repo.url)}" target="_blank" rel="noopener noreferrer">github.com/${esc(repo.fullName)}</a>
+          <a class="ext" href="${safeHref(repo.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open repository on GitHub">${ICON.ext}</a>
+          ${r ? `<button class="view-btn" type="button" data-details="${esc(repo.fullName)}">${ICON.eye}View Details</button>` : ''}
+        </div>
+        <div class="dt-sub" title="${esc(sub)}">${esc(sub)}</div>
+        ${r && !r.error ? `<span class="pill ${featureCount ? '' : 'zero'}">${plural(featureCount, 'feature')}</span>` : ''}
+      </div>
+      <div class="dt-dep" role="cell">${depCell}</div>
+      <div class="dt-actions" role="cell">${actions}</div>
+    </div>`;
 }
 
+/* ---------- details ---------- */
 function featureChips(features) {
   return features
     .map((f) => {
       const onSite = f.sources.includes('site');
-      return `<span class="chip feat ${onSite ? 'site' : ''}" title="${onSite ? 'Seen on live site' : 'Claimed in README'}${f.sources.length > 1 ? ' + README' : ''}"><b class="src ${onSite ? 'site' : 'readme'}">${onSite ? '●' : '○'}</b>${esc(f.label)}</span>`;
+      return `<span class="chip feat ${onSite ? 'site' : ''}" title="${onSite ? 'Seen on the live site' : 'The README says so'}"><b class="src ${onSite ? 'site' : 'readme'}">${onSite ? '●' : '○'}</b>${esc(f.label)}</span>`;
     })
     .join('');
 }
 
-function cardHtml(repo) {
+function openDetails(fullName) {
+  const repo = state.repos.find((x) => x.fullName === fullName);
+  const r = state.results.get(fullName);
+  if (!repo || !r) return;
   const s = statusOf(repo);
-  const r = state.results.get(repo.fullName);
-  const [owner, name] = repo.fullName.split('/');
 
   const meta = [
-    `<span title="Stars">★ ${fmtNum(repo.stars)}</span>`,
+    `<span>★ ${fmtNum(repo.stars)} stars</span>`,
+    repo.forks ? `<span>${fmtNum(repo.forks)} forks</span>` : '',
     repo.language && `<span>${esc(repo.language)}</span>`,
-    repo.updatedAt && `<span title="${esc(repo.updatedAt)}">Updated ${timeAgo(repo.updatedAt)}</span>`,
+    repo.updatedAt && `<span>Updated ${timeAgo(repo.updatedAt)}</span>`,
     repo.license && `<span>${esc(repo.license)}</span>`,
     repo.archived && `<span>Archived</span>`,
   ].filter(Boolean).join('');
 
-  let body = '';
-  if (s === 'pending') {
-    body = `<div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:45%"></div>`;
-  } else if (s === 'error') {
-    body = `<p class="note">Couldn't analyze: ${esc(r.error)}</p>`;
+  const sections = [];
+  if (r.error) {
+    sections.push(`<div class="d-sec"><p class="note">We couldn't check this repo: ${esc(r.error)}</p></div>`);
   } else {
-    if (r.site && (s === 'live' || s === 'restricted')) {
-      const ico = r.site.favicon
-        ? `<img src="${safeHref(r.site.favicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback-ico'}))">`
-        : `<span class="fallback-ico"></span>`;
-      body += `<a class="site" href="${safeHref(r.site.url)}" target="_blank" rel="noopener noreferrer">
-          ${ico}
-          <span class="site-body">
-            <span class="site-title">${esc(r.site.title || hostOf(r.site.url))}</span>
-            <span class="site-url">${esc(hostOf(r.site.url))}${r.site.hosting ? ` · ${esc(r.site.hosting)}` : ''}</span>
-          </span></a>`;
-      if (s === 'restricted') body += `<p class="note">This site is up, but it wants a login before showing anything, so the features below come from the README.</p>`;
-    } else if (s === 'no-site') {
-      body += `<p class="note">We couldn't find a website, demo link or GitHub Pages site for this one.</p>`;
+    const deps = r.deployments || [];
+    if (deps.length) {
+      sections.push(`<div class="d-sec"><h4>Live deployments (${deps.length})</h4>${deps
+        .map((d) => {
+          const ico = d.favicon
+            ? `<img src="${safeHref(d.favicon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'fallback-ico'}))">`
+            : '<span class="fallback-ico"></span>';
+          return `<div class="d-dep">${ico}<div class="d-dep-body">
+              <div class="d-dep-title">${esc(d.title || hostOf(d.url))}</div>
+              <a class="d-dep-url" href="${safeHref(d.url)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(d.url))}</a>
+              <div class="note">${esc([d.hosting, `found via ${d.source}`].filter(Boolean).join(' · '))}</div>
+              ${d.description ? `<div class="note" style="margin-top:4px">${esc(d.description)}</div>` : ''}
+            </div><span class="pill count ${d.features.length ? '' : 'zero'}">${plural(d.features.length, 'feature')}</span></div>`;
+        })
+        .join('')}</div>`);
     } else {
-      body += `<p class="note">${r.checked.length === 1 ? 'We found a link, but it' : `We tried ${r.checked.length} links, but none of them`} led to a working site.</p>`;
+      const why = {
+        restricted: 'The site is up but asks for a login before showing anything, so features come from the README.',
+        'no-site': "We couldn't find a website, demo link or GitHub Pages site for this repo.",
+      }[s] || 'We tried the links below, but none of them led to a working site.';
+      sections.push(`<div class="d-sec"><h4>Deployment</h4><p class="note"><span class="badge ${esc(s)}">${esc(STATE_LABEL[s] || s)}</span>&nbsp; ${why}</p></div>`);
     }
-
     if (r.features.length) {
-      body += `<div class="chips"><span class="chips-label">Features</span>${featureChips(r.features)}</div>`;
+      sections.push(`<div class="d-sec"><h4>Features (${r.features.length})</h4><div class="chips">${featureChips(r.features)}</div>
+        <p class="note" style="margin-top:8px">● seen on the live site · ○ the README says so</p></div>`);
     }
     if (r.tech.length) {
-      body += `<div class="chips"><span class="chips-label">Stack</span>${r.tech.map((t) => `<span class="chip tech">${esc(t.label)}</span>`).join('')}</div>`;
+      sections.push(`<div class="d-sec"><h4>Built with</h4><div class="chips">${r.tech.map((t) => `<span class="chip tech">${esc(t.label)}</span>`).join('')}</div></div>`);
     }
     if (r.claimed.length) {
-      body += `<details><summary>Features listed in README (${r.claimed.length})</summary><ul>${r.claimed.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></details>`;
+      sections.push(`<div class="d-sec"><h4>What the README lists</h4><ul class="d-list">${r.claimed.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>`);
     }
     if (r.checked.length) {
-      body += `<details><summary>URLs checked (${r.checked.length})</summary><ul class="checked-list">${r.checked
-        .map((c) => `<li><span class="st ${esc(c.state)}">${esc(c.httpStatus ?? c.state)}</span><a href="${safeHref(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.url.replace(/^https?:\/\//, ''))}</a> <span class="muted">(${esc(c.source)})</span></li>`)
-        .join('')}</ul></details>`;
+      sections.push(`<div class="d-sec"><h4>Links we checked</h4><ul class="checked-list">${r.checked
+        .map((c) => `<li><span class="st ${esc(c.state)}">${esc(c.httpStatus ?? (c.state === 'unreachable' ? 'fail' : c.state))}</span><span><a href="${safeHref(c.url)}" target="_blank" rel="noopener noreferrer">${esc(prettyUrl(c.url))}</a> <span class="muted">from ${esc(c.source)}${c.error ? ` · ${esc(c.error)}` : ''}</span></span></li>`)
+        .join('')}</ul></div>`);
     }
   }
 
-  return `<article class="card ${s === 'live' ? 'is-live' : ''}" data-repo="${esc(repo.fullName)}">
-      <div class="card-head">
-        <a class="repo-name" href="${safeHref(repo.url)}" target="_blank" rel="noopener noreferrer">
-          ${repo.avatar ? `<img src="${safeHref(repo.avatar + '&s=40')}" alt="" loading="lazy">` : ''}
-          <span><span class="owner">${esc(owner)} /</span> ${esc(name)}</span>
-        </a>
-        <span class="badge ${esc(s)} ${s === 'pending' ? 'pending' : ''}">${esc(STATE_LABEL[s] || s)}</span>
-      </div>
-      ${repo.description ? `<p class="desc">${esc(repo.description)}</p>` : ''}
-      <div class="meta">${meta}</div>
-      ${body}
-    </article>`;
+  $('#detailsBody').innerHTML = `
+    <div class="d-head">
+      ${repo.avatar ? `<img src="${safeHref(repo.avatar + '&s=72')}" alt="">` : ''}
+      <h3 id="detailsTitle"><a href="${safeHref(repo.url)}" target="_blank" rel="noopener noreferrer">github.com/${esc(repo.fullName)}</a></h3>
+    </div>
+    ${repo.description ? `<p class="d-desc">${esc(repo.description)}</p>` : ''}
+    <div class="d-meta">${meta}</div>
+    ${sections.join('')}`;
+  $('#details').showModal();
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = Object.assign(document.createElement('textarea'), { value: text });
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
+  }
+  btn.innerHTML = ICON.check;
+  btn.classList.add('done');
+  btn.title = 'Copied';
+  setTimeout(() => {
+    btn.innerHTML = ICON.copy;
+    btn.classList.remove('done');
+    btn.title = 'Copy link';
+  }, 1500);
 }
 
 /* ---------- landscape ---------- */
@@ -331,14 +467,6 @@ function analyzed() {
   return state.repos
     .map((repo) => ({ repo, r: state.results.get(repo.fullName) }))
     .filter((x) => x.r && !x.r.error);
-}
-
-function hbars(entries, total) {
-  if (!entries.length) return '<p class="note">Nothing yet.</p>';
-  const max = Math.max(...entries.map((e) => e[1]));
-  return entries
-    .map(([name, n]) => `<div class="hbar"><span class="name" title="${esc(name)}">${esc(name)}</span><span class="track"><span class="fill" style="width:${(n / max) * 100}%"></span></span><span class="val">${total ? `${Math.round((n / total) * 100)}%` : n}</span></div>`)
-    .join('');
 }
 
 function tally(items, key) {
@@ -351,33 +479,9 @@ function renderLandscape() {
   const panel = $('#panel-landscape');
   const all = analyzed();
   if (!all.length) {
-    panel.innerHTML = `<p class="note">${state.running ? 'Results will appear here as repositories are analyzed…' : 'No analyzed repositories yet.'}</p>`;
+    panel.innerHTML = `<p class="note">${state.running ? 'Results will show up here as repos are checked…' : 'No analyzed repositories yet.'}</p>`;
     return;
   }
-  const live = all.filter((x) => x.r.status === 'live');
-  const base = live.length ? live : all;
-  const baseLabel = live.length ? `${live.length} live site${live.length === 1 ? '' : 's'}` : `${all.length} analyzed repos (none live)`;
-
-  const featTally = tally(base, (x) => x.r.features.map((f) => f.label));
-  const techTally = tally(base, (x) => x.r.tech.map((t) => t.label)).slice(0, 10);
-  const hostTally = tally(live, (x) => [x.r.site?.hosting || 'Unknown']);
-
-  // Insights
-  const insights = [];
-  insights.push(`<b>${live.length}</b> of ${all.length} analyzed repositories have a working live site.`);
-  if (hostTally[0]) insights.push(`Most live sites are hosted on <b>${esc(hostTally[0][0])}</b> (${hostTally[0][1]}).`);
-  if (featTally[0]) insights.push(`Most common feature: <b>${esc(featTally[0][0])}</b> (${Math.round((featTally[0][1] / base.length) * 100)}% of ${live.length ? 'live sites' : 'repos'}).`);
-  const rare = featTally.filter(([, n]) => n === 1).map(([f]) => {
-    const owner = base.find((x) => x.r.features.some((ff) => ff.label === f));
-    return `${esc(f)} <span class="muted">(${esc(owner.repo.name)})</span>`;
-  });
-  if (rare.length && base.length > 2) insights.push(`Only one project has: ${rare.slice(0, 5).join(', ')}.`);
-  const richest = [...base].sort((a, b) => b.r.features.length - a.r.features.length)[0];
-  if (richest?.r.features.length) insights.push(`Most feature-rich: <a href="${safeHref(richest.r.site?.url || richest.repo.url)}" target="_blank" rel="noopener noreferrer">${esc(richest.repo.fullName)}</a> with ${richest.r.features.length} features.`);
-  const top = [...live].sort((a, b) => b.repo.stars - a.repo.stars)[0];
-  if (top) insights.push(`Most-starred live project: <b>${esc(top.repo.fullName)}</b> (★ ${fmtNum(top.repo.stars)}).`);
-
-  // Matrix: rows = repos (live first), columns = features present anywhere
   const featCols = tally(all, (x) => x.r.features.map((f) => f.label)).map(([f]) => f);
   const rank = { live: 0, restricted: 1 };
   const rows = [...all].sort((a, b) => (rank[a.r.status] ?? 2) - (rank[b.r.status] ?? 2) || b.r.features.length - a.r.features.length);
@@ -401,49 +505,66 @@ function renderLandscape() {
               const hit = byLabel.get(f);
               if (!hit) return '<td></td>';
               return hit.sources.includes('site')
-                ? '<td class="cell-site" title="Seen on live site">●</td>'
-                : '<td class="cell-readme" title="Claimed in README">○</td>';
+                ? '<td class="cell-site" title="Seen on the live site">●</td>'
+                : '<td class="cell-readme" title="The README says so">○</td>';
             }).join('')}
             <td class="num"><b>${r.features.length}</b></td>
           </tr>`;
         }).join('')}
       </tbody>
     </table></div>
-    <div class="legend"><span><b class="cell-site">●</b> seen on the live site</span><span><b class="cell-readme">○</b> claimed in README only</span></div>`;
+    <div class="legend"><span><b class="cell-site">●</b> seen on the live site</span><span><b class="cell-readme">○</b> the README says so</span></div>`;
 
-  panel.innerHTML = `
-    <div class="land-grid">
-      <div class="box"><h3>Feature coverage</h3><p class="sub">Share of ${baseLabel}</p>${hbars(featTally.slice(0, 12), base.length)}</div>
-      <div class="box"><h3>Tech stack</h3><p class="sub">Share of ${baseLabel}</p>${hbars(techTally, base.length)}</div>
-      <div class="box"><h3>Key insights</h3><p class="sub">${state.running ? 'Updating as the scan runs' : 'Across this scan'}</p><ul class="insights">${insights.map((i) => `<li>${i}</li>`).join('')}</ul>
-        ${hostTally.length ? `<h3 style="margin-top:18px">Hosting</h3><p class="sub">Live sites by platform</p>${hbars(hostTally.slice(0, 6), 0)}` : ''}
-      </div>
-    </div>
-    <h3 style="margin:0 0 10px">Comparison matrix</h3>
-    ${featCols.length ? matrix : '<p class="note">No features detected yet.</p>'}`;
+  panel.innerHTML = featCols.length ? matrix : '<p class="note">No features spotted yet.</p>';
 }
 
 /* ---------- export ---------- */
+// One row per live deployment link (matching the table); "All repos" also adds repos without one.
 function exportRows() {
-  return state.repos.map((repo) => {
+  const rows = [];
+  for (const repo of sortedRepos()) {
     const r = state.results.get(repo.fullName) || {};
-    return {
+    const base = {
       repository: repo.fullName,
       repo_url: repo.url,
       description: repo.description,
       stars: repo.stars,
       language: repo.language,
       updated: repo.updatedAt,
-      status: r.error ? 'error' : r.status || 'pending',
-      live_url: r.site?.url || '',
-      site_title: r.site?.title || '',
-      hosting: r.site?.hosting || '',
-      features_on_site: (r.features || []).filter((f) => f.sources.includes('site')).map((f) => f.label).join('; '),
-      features_in_readme: (r.features || []).filter((f) => !f.sources.includes('site')).map((f) => f.label).join('; '),
-      tech_stack: (r.tech || []).map((t) => t.label).join('; '),
-      readme_features: (r.claimed || []).join(' | '),
     };
-  });
+    const featureCols = (features = []) => ({
+      feature_count: features.length,
+      features_on_site: features.filter((f) => f.sources.includes('site')).map((f) => f.label).join('; '),
+      features_in_readme: features.filter((f) => !f.sources.includes('site')).map((f) => f.label).join('; '),
+    });
+    const deps = r.deployments || [];
+    if (deps.length) {
+      for (const d of deps) {
+        rows.push({
+          ...base,
+          status: 'live',
+          deployment_url: d.url,
+          site_title: d.title,
+          hosting: d.hosting,
+          ...featureCols(d.features),
+          tech_stack: (d.tech || []).map((t) => t.label).join('; '),
+          readme_features: (r.claimed || []).join(' | '),
+        });
+      }
+    } else if (state.filter === 'all') {
+      rows.push({
+        ...base,
+        status: r.error ? 'error' : r.status || 'pending',
+        deployment_url: r.site?.url || '',
+        site_title: '',
+        hosting: r.site?.hosting || '',
+        ...featureCols(r.features),
+        tech_stack: (r.tech || []).map((t) => t.label).join('; '),
+        readme_features: (r.claimed || []).join(' | '),
+      });
+    }
+  }
+  return rows;
 }
 
 function download(name, type, content) {
@@ -459,7 +580,10 @@ const slug = () => state.term.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 
 function exportCsv() {
   const rows = exportRows();
-  if (!rows.length) return;
+  if (!rows.length) {
+    showAlert('There are no rows to download yet. Switch to “All repos” to include repos without a live site.');
+    return;
+  }
   const cols = Object.keys(rows[0]);
   const cell = (v) => {
     let s = String(v ?? '');
@@ -508,6 +632,17 @@ $('#suggest').addEventListener('click', (e) => {
 });
 $('#stopBtn').addEventListener('click', stopScan);
 
+$('#grid').addEventListener('click', (e) => {
+  const copyBtn = e.target.closest('[data-copy]');
+  if (copyBtn) return copyText(copyBtn.dataset.copy, copyBtn);
+  const detailsBtn = e.target.closest('[data-details]');
+  if (detailsBtn) openDetails(detailsBtn.dataset.details);
+});
+$('#detailsClose').addEventListener('click', () => $('#details').close());
+$('#details').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.close(); // click on backdrop
+});
+
 $$('.tab').forEach((tab) =>
   tab.addEventListener('click', () => {
     state.tab = tab.dataset.tab;
@@ -527,11 +662,11 @@ $('#filterSeg').addEventListener('click', (e) => {
   if (!b) return;
   state.filter = b.dataset.filter;
   $$('#filterSeg button').forEach((x) => x.classList.toggle('active', x === b));
-  renderGrid();
+  renderTable();
 });
 $('#sortResults').addEventListener('change', (e) => {
   state.sort = e.target.value;
-  renderGrid();
+  renderTable();
 });
 $('#csvBtn').addEventListener('click', exportCsv);
 $('#jsonBtn').addEventListener('click', exportJson);

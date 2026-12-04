@@ -72,6 +72,10 @@
                 <option selected>20</option>
                 <option>30</option>
                 <option>50</option>
+                <option>100</option>
+                <option>250</option>
+                <option>500</option>
+                <option value="all">No limit (all, up to 1,000)</option>
               </select>
             </label>
             <label>Language
@@ -104,9 +108,8 @@
         </div>
         <div class="toolbar-right">
           <div class="seg" id="filterSeg" role="group" aria-label="Filter">
-            <button class="active" data-filter="all">All</button>
-            <button data-filter="live">Live</button>
-            <button data-filter="other">Not live</button>
+            <button class="active" data-filter="live">Live only</button>
+            <button data-filter="all">All repos</button>
           </div>
           <select id="sortResults" aria-label="Sort results">
             <option value="order">GitHub order</option>
@@ -114,15 +117,28 @@
             <option value="features">Most features</option>
             <option value="updated">Recently updated</option>
           </select>
-          <div class="export">
-            <button class="btn ghost small" id="csvBtn" type="button">CSV</button>
-            <button class="btn ghost small" id="jsonBtn" type="button">JSON</button>
-          </div>
         </div>
       </div>
 
       <div id="panel-repos" class="panel">
-        <div class="grid" id="grid"></div>
+        <div class="dtable" role="table" aria-label="Live deployments">
+          <div class="dt-head" role="row">
+            <span role="columnheader">Repository</span>
+            <span role="columnheader">Deployment</span>
+            <span aria-hidden="true"></span>
+          </div>
+          <div id="grid" role="rowgroup"></div>
+          <div class="dt-foot">
+            <span id="footSummary"></span>
+            <div class="dt-foot-actions">
+              <button class="foot-btn" id="jsonBtn" type="button" title="Download everything as JSON">JSON</button>
+              <button class="foot-btn" id="csvBtn" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+                Download CSV
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="panel-landscape" class="panel" hidden></div>
     </section>
@@ -151,12 +167,21 @@
       <h3>Settings</h3>
       <label for="token">GitHub token <span class="muted">(optional)</span></label>
       <input id="token" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false" />
-      <p class="muted small">GitHub only allows about 10 searches a minute without one. Any token works, even one with no permissions. It stays in this browser and is only sent to this app. If you run your own copy, setting <code>GITHUB_TOKEN</code> on Vercel is easier.</p>
+      <p class="muted small">GitHub only allows about 10 searches a minute without one, and with a token we can also pick up preview links from each repo's deployment history. Any token works, even one with no permissions. It stays in this browser and is only sent to this app. If you run your own copy, setting <code>GITHUB_TOKEN</code> on Vercel is easier.</p>
       <div class="dialog-actions">
         <button class="btn ghost" value="clear" id="clearToken" type="button">Clear</button>
         <button class="btn primary" value="save" id="saveToken">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="details" class="details-dialog" aria-labelledby="detailsTitle">
+    <div class="details-inner">
+      <button class="icon-btn details-close" type="button" id="detailsClose" aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <div id="detailsBody"></div>
+    </div>
   </dialog>
 
   <script src="/app.js" type="module"></script>

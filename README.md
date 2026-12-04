@@ -11,6 +11,7 @@ This tool does that for you. Type a search term, and a few seconds later you'll 
 For each repo GitHub returns, the app looks in three places for a live site:
 
 - the **website** field on the repo page
+- the repo's **deployment history**, which is where Vercel and Netlify report production and preview URLs (needs a GitHub token)
 - **links in the README** that point at Vercel, Netlify, Render, Railway, Fly, Firebase, Cloudflare Pages and similar hosts, or that sit next to words like "demo" or "live"
 - the repo's **GitHub Pages** site, if it has one
 
@@ -18,7 +19,9 @@ Then it visits each link to see if anything's really there. Sites that load are 
 
 For the sites that work, it reads the page (and its JavaScript, since plenty of these are React or Vue apps with almost nothing in the HTML) and picks out features like logins, search, charts, maps, payments, file export, dark mode and AI. It reads the README's "Features" section as well, and keeps the two apart: ● means it was spotted on the live site, ○ means the README says so but the site didn't confirm it.
 
-The **Landscape** tab puts everything together: which features are common, which are rare, what tech people built with, where they host, and a table comparing every repo against every feature.
+Results show up as a table with one row per working link. A repo with a production site and a preview site gets two rows. **View Details** opens everything we found about that repo. The **Landscape** tab compares every repo against every feature.
+
+You can scan 10 repos or turn on **No limit** under Search options. GitHub never returns more than 1,000 results for one search, so that's the ceiling. Big scans take a while, but results appear as they come in.
 
 You can download results as CSV or JSON, and share a scan by sending the link: `/?q=expense+tracker` runs that search as soon as the page opens.
 
@@ -28,7 +31,7 @@ There's nothing to install and no build step.
 
 1. Push this folder to a GitHub repo.
 2. In Vercel, choose **Add New → Project**, pick the repo, and leave the framework set to **Other**.
-3. Add a `GITHUB_TOKEN` environment variable. You can skip it, but GitHub only allows about 10 searches a minute without one. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) with no permissions at all is fine.
+3. Add a `GITHUB_TOKEN` environment variable. You can skip it, but GitHub only allows about 10 searches a minute without one, and preview links from deployment history won't be found. A [fine-grained token](https://github.com/settings/personal-access-tokens/new) with no permissions at all is fine.
 4. Hit **Deploy**.
 
 If you prefer the command line: `npm i -g vercel`, then `vercel --prod`.
