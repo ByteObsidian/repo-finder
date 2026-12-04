@@ -1,0 +1,14 @@
+{
+  "name": "repo-finder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Search GitHub by keyword, find verified live deployments, extract implemented features, and compare the landscape.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "test": "node scripts/smoke.mjs"
+  }
+}

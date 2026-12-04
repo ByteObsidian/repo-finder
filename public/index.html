@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GitHub Deployment Finder</title>
+  <meta name="description" content="Search GitHub by keyword, find verified live deployments, extract implemented features, and compare the landscape." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232f6fed'/%3E%3Ccircle cx='14' cy='14' r='6.5' fill='none' stroke='white' stroke-width='3'/%3E%3Cpath d='M19 19l6 6' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </span>
+        <span>Deployment Finder</span>
+      </a>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme" title="Toggle theme">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
+        <button class="btn ghost" id="settingsBtn" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span>Settings</span><span class="dot" id="tokenDot" hidden></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <h1>GitHub Deployment &amp; Feature Discovery</h1>
+      <p class="lede">Type what you're looking for. We search GitHub, find the projects that are actually live, read what they do, and lay them side by side.</p>
+
+      <form id="searchForm" class="search" autocomplete="off">
+        <div class="search-row">
+          <label class="visually-hidden" for="q">Search term</label>
+          <div class="search-input">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input id="q" name="q" type="search" placeholder="e.g. mplads, expense tracker, portfolio template" required maxlength="200" />
+          </div>
+          <button class="btn primary" id="scanBtn" type="submit">
+            <span class="btn-label">Scan</span>
+          </button>
+        </div>
+        <div class="suggest" id="suggest" aria-label="Try a search">
+          <span>Try:</span>
+          <button type="button" data-q="mplads">mplads</button>
+          <button type="button" data-q="expense tracker">expense tracker</button>
+          <button type="button" data-q="weather app">weather app</button>
+          <button type="button" data-q="resume builder">resume builder</button>
+        </div>
+        <details class="options">
+          <summary>Search options</summary>
+          <div class="options-grid">
+            <label>Sort by
+              <select id="sort">
+                <option value="best">Best match</option>
+                <option value="stars">Most stars</option>
+                <option value="updated">Recently updated</option>
+                <option value="forks">Most forks</option>
+              </select>
+            </label>
+            <label>Repositories to scan
+              <select id="limit">
+                <option>10</option>
+                <option selected>20</option>
+                <option>30</option>
+                <option>50</option>
+              </select>
+            </label>
+            <label>Language
+              <input id="language" type="text" placeholder="Any (e.g. JavaScript)" maxlength="40" />
+            </label>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="inReadme" /> Also match README text</label>
+              <label class="check"><input type="checkbox" id="hideArchived" checked /> Hide archived</label>
+              <label class="check"><input type="checkbox" id="hideForks" /> Hide forks</label>
+            </div>
+          </div>
+        </details>
+      </form>
+    </section>
+
+    <div id="alert" class="alert" role="alert" hidden></div>
+
+    <section id="progress" class="progress" hidden>
+      <div class="progress-text"><span id="progressText">Searching…</span><button class="link-btn" id="stopBtn" type="button">Stop</button></div>
+      <div class="bar"><span id="progressBar"></span></div>
+    </section>
+
+    <section id="results" hidden>
+      <div class="stats" id="stats"></div>
+
+      <div class="toolbar">
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab active" data-tab="repos" aria-selected="true">Repositories</button>
+          <button role="tab" class="tab" data-tab="landscape" aria-selected="false">Landscape</button>
+        </div>
+        <div class="toolbar-right">
+          <div class="seg" id="filterSeg" role="group" aria-label="Filter">
+            <button class="active" data-filter="all">All</button>
+            <button data-filter="live">Live</button>
+            <button data-filter="other">Not live</button>
+          </div>
+          <select id="sortResults" aria-label="Sort results">
+            <option value="order">GitHub order</option>
+            <option value="stars">Stars</option>
+            <option value="features">Most features</option>
+            <option value="updated">Recently updated</option>
+          </select>
+          <div class="export">
+            <button class="btn ghost small" id="csvBtn" type="button">CSV</button>
+            <button class="btn ghost small" id="jsonBtn" type="button">JSON</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="panel-repos" class="panel">
+        <div class="grid" id="grid"></div>
+      </div>
+      <div id="panel-landscape" class="panel" hidden></div>
+    </section>
+
+    <section id="empty" class="empty">
+      <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="44" height="44" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="6" y="9" width="36" height="26" rx="4"/><path d="M6 16h36M16 41h16M24 35v6"/><circle cx="11" cy="12.5" r=".8" fill="currentColor"/><circle cx="14.5" cy="12.5" r=".8" fill="currentColor"/></svg>
+      </div>
+      <h2>Ready to scan</h2>
+      <p>Enter a search term above. For each matching repository we check its homepage, demo links in the README and GitHub Pages, keep only the sites that respond, and pick out the features they implement.</p>
+      <ol class="how">
+        <li><b>Search</b> GitHub for your term</li>
+        <li><b>Verify</b> which repos have a working live site</li>
+        <li><b>Analyze</b> features from the live site and README</li>
+        <li><b>Compare</b> across the whole landscape</li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="wrap footer">
+    <span>Uses the public GitHub API. Feature detection is heuristic: <b class="src site">●</b> seen on the live site, <b class="src readme">○</b> claimed in the README.</span>
+  </footer>
+
+  <dialog id="settings">
+    <form method="dialog" class="dialog">
+      <h3>Settings</h3>
+      <label for="token">GitHub token <span class="muted">(optional)</span></label>
+      <input id="token" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" spellcheck="false" />
+      <p class="muted small">Without a token GitHub allows about 10 searches a minute. A fine-grained token with no permissions raises that to 30/min and 5,000 API calls/hour. It's kept in this browser only and sent to this app's own API. Better still, set <code>GITHUB_TOKEN</code> in your Vercel project settings.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="clear" id="clearToken" type="button">Clear</button>
+        <button class="btn primary" value="save" id="saveToken">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
