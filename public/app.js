@@ -87,13 +87,10 @@ async function runScan(term) {
   const runId = ++state.runId;
   Object.assign(state, { running: true, searching: true, term, total: 0, repos: [], results: new Map() });
 
-  const url = new URL(location.href);
-  url.searchParams.set('q', term);
-  history.replaceState(null, '', url);
-
   showAlert('');
   $('#empty').hidden = true;
   $('#results').hidden = true;
+  $('#clearBtn').hidden = false;
   setBusy(true);
   setProgress('Searching GitHub…', null);
 
@@ -219,6 +216,27 @@ function finish(runId) {
   $('#progress').hidden = true;
 }
 
+// Cancel any running scan and go back to the start screen.
+function clearResults() {
+  state.runId++;
+  clearTimeout(renderTimer);
+  renderTimer = null;
+  Object.assign(state, { running: false, searching: false, term: '', total: 0, repos: [], results: new Map() });
+  setBusy(false);
+  showAlert('');
+  $('#progress').hidden = true;
+  $('#results').hidden = true;
+  $('#grid').innerHTML = '';
+  $('#stats').innerHTML = '';
+  $('#footSummary').innerHTML = '';
+  $('#panel-landscape').innerHTML = '';
+  if ($('#details').open) $('#details').close();
+  $('#empty').hidden = false;
+  $('#clearBtn').hidden = true;
+  $('#q').value = '';
+  $('#q').focus();
+}
+
 function stopScan() {
   state.runId++;
   state.running = false;
@@ -317,7 +335,9 @@ function renderTable() {
 
   const c = counts();
   let summary = `Showing <b>${c.links}</b> live deployment link${c.links === 1 ? '' : 's'} across <b>${c.live}</b> repositor${c.live === 1 ? 'y' : 'ies'}`;
-  if (state.filter === 'all' && c.scanned - c.live) summary += ` · <b>${c.scanned - c.live}</b> without a working site`;
+  const without = c.scanned - c.live;
+  if (without && state.filter === 'all') summary += ` · <b>${without}</b> without a working site`;
+  if (without && state.filter === 'live') summary += ` · ${without} other repo${without === 1 ? '' : 's'} had no live site (<button class="link-btn" type="button" data-show-all>show them</button>)`;
   if (state.running) summary += ' · still scanning…';
   $('#footSummary').innerHTML = summary;
 }
@@ -631,6 +651,7 @@ $('#suggest').addEventListener('click', (e) => {
   runScan(q);
 });
 $('#stopBtn').addEventListener('click', stopScan);
+$('#clearBtn').addEventListener('click', clearResults);
 
 $('#grid').addEventListener('click', (e) => {
   const copyBtn = e.target.closest('[data-copy]');
@@ -657,12 +678,17 @@ $$('.tab').forEach((tab) =>
     if (state.tab === 'landscape') renderLandscape();
   })
 );
+function setFilter(filter) {
+  state.filter = filter;
+  $$('#filterSeg button').forEach((x) => x.classList.toggle('active', x.dataset.filter === filter));
+  renderTable();
+}
 $('#filterSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button');
-  if (!b) return;
-  state.filter = b.dataset.filter;
-  $$('#filterSeg button').forEach((x) => x.classList.toggle('active', x === b));
-  renderTable();
+  if (b) setFilter(b.dataset.filter);
+});
+$('#footSummary').addEventListener('click', (e) => {
+  if (e.target.closest('[data-show-all]')) setFilter('all');
 });
 $('#sortResults').addEventListener('change', (e) => {
   state.sort = e.target.value;
@@ -693,9 +719,5 @@ $('#clearToken').addEventListener('click', () => {
   dlg.close();
 });
 
-// Shareable links: /?q=expense+tracker runs the scan on load.
-const initial = new URLSearchParams(location.search).get('q');
-if (initial) {
-  $('#q').value = initial;
-  runScan(initial);
-}
+// Keep the address bar clean: drop any leftover ?q= from older links instead of auto-running it.
+if (location.search) history.replaceState(null, '', location.pathname);

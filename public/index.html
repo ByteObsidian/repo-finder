@@ -47,6 +47,10 @@
           <button class="btn primary" id="scanBtn" type="submit">
             <span class="btn-label">Scan</span>
           </button>
+          <button class="btn ghost clear-btn" id="clearBtn" type="button" hidden title="Clear results">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            Clear
+          </button>
         </div>
         <div class="suggest" id="suggest" aria-label="Try a search">
           <span>Try:</span>
@@ -68,14 +72,13 @@
             </label>
             <label>Repositories to scan
               <select id="limit">
-                <option>10</option>
-                <option selected>20</option>
-                <option>30</option>
-                <option>50</option>
-                <option>100</option>
-                <option>250</option>
+                <option value="all" selected>No limit (all, up to 1,000)</option>
                 <option>500</option>
-                <option value="all">No limit (all, up to 1,000)</option>
+                <option>250</option>
+                <option>100</option>
+                <option>50</option>
+                <option>20</option>
+                <option>10</option>
               </select>
             </label>
             <label>Language

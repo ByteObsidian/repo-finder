@@ -92,6 +92,8 @@ button, input, select { font: inherit; color: inherit; }
 .search-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
 .search-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 16px; color: var(--text); height: 100%; }
 .search-row .btn { height: 52px; padding: 0 26px; font-size: 16px; }
+.search-row .clear-btn { padding: 0 18px; }
+.btn[hidden] { display: none; }
 .suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .suggest button { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px; cursor: pointer; color: var(--text-2); }
 .suggest button:hover { border-color: var(--accent); color: var(--accent); }

@@ -23,7 +23,7 @@ Results show up as a table with one row per working link. A repo with a producti
 
 You can scan 10 repos or turn on **No limit** under Search options. GitHub never returns more than 1,000 results for one search, so that's the ceiling. Big scans take a while, but results appear as they come in.
 
-You can download results as CSV or JSON, and share a scan by sending the link: `/?q=expense+tracker` runs that search as soon as the page opens.
+You can download results as CSV or JSON.
 
 ## Putting it on Vercel
 
