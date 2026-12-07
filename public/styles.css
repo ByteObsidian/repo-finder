@@ -97,6 +97,12 @@ button, input, select { font: inherit; color: inherit; }
 .suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
 .suggest button { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 11px; cursor: pointer; color: var(--text-2); }
 .suggest button:hover { border-color: var(--accent); color: var(--accent); }
+.limit-info { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.limit-info::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--live); flex: none; }
+.limit-info.low::before { background: var(--warn); }
+.limit-info.out { color: var(--warn); }
+.limit-info.out::before { background: var(--down); }
+.limit-info b { color: var(--text-2); font-weight: 600; }
 .options { margin-top: 14px; }
 .options summary { cursor: pointer; font-size: 13px; color: var(--text-2); width: max-content; }
 .options-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 16px; margin-top: 12px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }

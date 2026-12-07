@@ -36,6 +36,7 @@ const state = {
   filter: 'live',
   sort: 'order',
   tab: 'repos',
+  rate: null, // { remaining, limit, resetAt } for GitHub search
 };
 
 /* ---------- storage (never required) ---------- */
@@ -70,8 +71,80 @@ async function api(path) {
   const res = await fetch(path, { headers: token ? { 'x-github-token': token } : {} });
   let data;
   try { data = await res.json(); } catch { data = { error: `Server error (${res.status})` }; }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (data.rate) updateRate(data.rate);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    if (data.rateLimited) {
+      err.resetAt = data.resetAt;
+      updateRate({ ...(data.rate || {}), remaining: 0, resetAt: data.resetAt });
+    }
+    throw err;
+  }
   return data;
+}
+
+/* ---------- GitHub rate limit ---------- */
+const fmtClock = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function updateRate(rate) {
+  if (!rate || rate.resetAt == null) return;
+  state.rate = rate;
+  renderLimit();
+}
+
+// Ticks every second so the countdown stays live.
+function renderLimit() {
+  const el = $('#limitInfo');
+  const r = state.rate;
+  if (!r) return (el.hidden = true);
+  const left = r.resetAt - Date.now();
+  el.hidden = false;
+  if (left <= 0) {
+    el.className = 'limit-info';
+    el.innerHTML = r.limit ? `GitHub search limit has reset: <b>${r.limit}</b> searches available` : 'GitHub search limit has reset';
+    return;
+  }
+  el.className = `limit-info${r.remaining === 0 ? ' out' : r.limit && r.remaining / r.limit <= 0.3 ? ' low' : ''}`;
+  el.innerHTML =
+    r.remaining === 0
+      ? `GitHub search limit reached · resets in <b>${fmtClock(left)}</b>`
+      : `GitHub searches left: <b>${r.remaining}</b>${r.limit ? ` of ${r.limit}` : ''} · resets in <b>${fmtClock(left)}</b>`;
+}
+setInterval(renderLimit, 1000);
+
+/** Wait out a rate limit with a live countdown. Resolves false if the scan was stopped meanwhile. */
+async function waitForReset(runId, resetAt, what) {
+  state.limitWait = { resetAt };
+  try {
+    while (runId === state.runId) {
+      const left = resetAt - Date.now();
+      if (left <= 0) return true;
+      // Mid-scan, fold the countdown into the normal progress line; before results, show it alone.
+      if (state.progressFn) state.progressFn();
+      else setProgress(`GitHub limit reached ${what}. Resuming in ${fmtClock(left)}…`, null);
+      await sleep(Math.min(1000, left));
+    }
+    return false;
+  } finally {
+    state.limitWait = null;
+  }
+}
+
+/** One search page, retrying after the limit resets (only if the wait is reasonable). */
+async function searchPage(runId, params, what) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await api(`/api/search?${params}`);
+    } catch (err) {
+      const wait = err.resetAt ? err.resetAt - Date.now() : Infinity;
+      if (!err.resetAt || wait > 15 * 60_000) throw err;
+      if (!(await waitForReset(runId, err.resetAt + 1000, what))) return null;
+    }
+  }
+  throw new Error('GitHub kept refusing searches. Try again in a minute.');
 }
 
 function statusOf(repo) {
@@ -85,7 +158,7 @@ const deploymentsOf = (repo) => state.results.get(repo.fullName)?.deployments ||
 /* ---------- scan ---------- */
 async function runScan(term) {
   const runId = ++state.runId;
-  Object.assign(state, { running: true, searching: true, term, total: 0, repos: [], results: new Map() });
+  Object.assign(state, { running: true, searching: true, term, total: 0, repos: [], results: new Map(), progressFn: null });
 
   showAlert('');
   $('#empty').hidden = true;
@@ -110,15 +183,15 @@ async function runScan(term) {
   // First page: needed before anything can be shown.
   let first;
   try {
-    first = await api(`/api/search?${new URLSearchParams({ ...baseParams, page: '1' })}`);
+    first = await searchPage(runId, new URLSearchParams({ ...baseParams, page: '1' }), 'before the search could start');
   } catch (err) {
     if (runId !== state.runId) return;
     finish(runId);
-    showAlert(err.message);
+    showAlert(err.resetAt ? `${err.message} You can search again in about ${fmtClock(err.resetAt - Date.now())}.` : err.message);
     $('#empty').hidden = false;
     return;
   }
-  if (runId !== state.runId) return;
+  if (runId !== state.runId || !first) return;
 
   state.total = first.total;
   const target = Math.min(want, first.total, SEARCH_CAP);
@@ -148,8 +221,13 @@ async function runScan(term) {
     let page = 2;
     while (runId === state.runId && state.repos.length < target && (page - 1) * perPage < SEARCH_CAP) {
       try {
-        const data = await api(`/api/search?${new URLSearchParams({ ...baseParams, page: String(page) })}`);
-        if (runId !== state.runId) return;
+        const data = await searchPage(
+          runId,
+          new URLSearchParams({ ...baseParams, page: String(page) }),
+          `while loading more results (${state.repos.length} so far)`
+        );
+        if (runId !== state.runId || !data) return;
+        progress();
         const before = state.repos.length;
         addRepos(data.repos);
         if (data.repos.length < perPage || state.repos.length === before) break;
@@ -166,9 +244,15 @@ async function runScan(term) {
 
   let done = 0;
   const progress = () => {
-    const more = state.searching ? ` (loading more, ${state.repos.length} of ${target} so far)` : '';
+    if (runId !== state.runId) return;
+    const more = state.limitWait
+      ? ` · GitHub limit reached, loading more in ${fmtClock(state.limitWait.resetAt - Date.now())}`
+      : state.searching
+        ? ` (loading more, ${state.repos.length} of ${target} so far)`
+        : '';
     setProgress(`Found ${plural(state.repos.length, 'repo')}${more}. Visiting their sites… ${done} / ${state.repos.length}`, done / Math.max(target, 1));
   };
+  state.progressFn = progress;
   progress();
 
   const worker = async () => {

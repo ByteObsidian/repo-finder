@@ -47,7 +47,9 @@ lib/net.js         fetches pages safely (won't touch private or internal address
 scripts/dev.mjs    a small local server that behaves like Vercel
 ```
 
-The page runs one search, then checks repos four at a time, which is why results trickle in instead of arriving all at once. It also keeps each serverless call well under Vercel's time limit.
+Under the search bar you'll see how many GitHub searches you have left and when the limit resets. If a scan hits the limit, it pauses, counts down, and picks up again by itself.
+
+The page runs one search, then checks repos five at a time, which is why results trickle in instead of arriving all at once. It also keeps each serverless call well under Vercel's time limit.
 
 ## A word of caution
 

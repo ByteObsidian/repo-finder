@@ -23,9 +23,13 @@ export default async function handler(req, res) {
 
   try {
     const result = await searchRepos({ q, sort: p.get('sort') || 'best', perPage: limit, page, token: resolveToken(req) });
-    sendJson(res, 200, { term, query: q, page, cap: SEARCH_CAP, ...result }, { cache: true });
+    // Not edge-cached: the response carries live rate-limit numbers for the countdown.
+    sendJson(res, 200, { term, query: q, page, cap: SEARCH_CAP, ...result });
   } catch (err) {
     const status = err instanceof GitHubError ? err.status : 500;
-    sendJson(res, status, { error: err.message || 'Search failed' });
+    sendJson(res, status, {
+      error: err.message || 'Search failed',
+      ...(err.resetAt ? { rateLimited: true, resetAt: err.resetAt, rate: err.rate || null } : {}),
+    });
   }
 }
